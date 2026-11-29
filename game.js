@@ -39,7 +39,12 @@
   let endingUnlocked = false;
   let audio, soundOn = false;
   const endingLength = 4.90;
+  const sinkReveal = .90;
+  const failureCue = 1.21; // The loss sound starts after the success chime in the shared clip.
   const inEnding = () => state?.mode === "safe" || state?.mode === "sinking";
+  const canPlayEndingAudio = () => state?.mode === "safe" ||
+    (state?.mode === "sinking" && state.endingTime > 0);
+  const endingAudioTime = () => state.endingTime + (state.mode === "sinking" ? failureCue : 0);
 
   function firstVisit() {
     for (const name of ["localStorage", "sessionStorage"]) {
@@ -68,14 +73,14 @@
   }
 
   function syncEndingAudio() {
-    if (!soundOn || document.hidden || help.open || !inEnding()) {
+    if (!soundOn || document.hidden || help.open || !canPlayEndingAudio()) {
       endingAudio.pause();
       return;
     }
     if (!endingAudio.src) return;
     endingAudio.muted = false;
     endingAudio.playbackRate = turnTempo;
-    endingAudio.currentTime = Math.min(elapsed, endingLength);
+    endingAudio.currentTime = Math.min(endingAudioTime(), endingLength);
     endingAudio.play().catch(() => {});
   }
 
@@ -91,7 +96,7 @@
       endingAudio.muted = true;
       endingAudio.play().then(() => {
         endingUnlocked = true;
-        if (!inEnding() || !soundOn || document.hidden || help.open) endingAudio.pause();
+        if (!canPlayEndingAudio() || !soundOn || document.hidden || help.open) endingAudio.pause();
       }).catch(() => {});
     }
     try {
@@ -273,14 +278,22 @@
         s.angle *= Math.exp(-dt*5); s.shift *= Math.exp(-dt*5);
         if (elapsed >= 1.05) setMode("ready", "Pass the device. Hold to board more ducks.");
         break;
-      case "sinking":
-        s.endingTime = elapsed;
-        // Relative to the preview's green check: flip at 1.21s, begin sinking at 1.32s.
-        s.sink = PondScene.sequence(elapsed, [[1.32,0],[4.08,1]]);
-        s.angle = s.beforeSink + s.direction * PondScene.sequence(elapsed,
-          [[0,0],[.37,-.10],[1.05,-.09],[1.31,.03],[1.75,.59],[4.08,.91]]);
-        if (elapsed >= endingLength) setMode("lost", "The boat sank. The last player loses. Tap to play again.");
+      case "sinking": {
+        const sinceReveal = elapsed - sinkReveal;
+        const firstReveal = s.endingTime <= 0 && sinceReveal > 0;
+        s.endingTime = sinceReveal;
+        s.angle = s.direction * PondScene.sequence(elapsed,
+          [[0,s.beforeSink*s.direction],[.32,0],[sinkReveal,0],[sinkReveal+.43,.65],[sinkReveal+2.76,.97]]);
+        s.sink = PondScene.sequence(sinceReveal, [[0,0],[2.76,1]]);
+        if (firstReveal) {
+          status.textContent = "The boat is sinking.";
+          syncEndingAudio();
+        }
+        if (sinceReveal >= endingLength - failureCue) {
+          setMode("lost", "The boat sank. The last player loses. Tap to play again.");
+        }
         break;
+      }
     }
   }
   function frame(now) {
@@ -309,9 +322,9 @@
       const turnInProgress = state.mode === "hold" || state.mode === "balance" || inEnding();
       update(dt * (turnInProgress ? turnTempo : 1));
     }
-    if (inEnding() && !endingAudio.paused && endingAudio.readyState >= 2 &&
-        Math.abs(endingAudio.currentTime - elapsed) > .20) {
-      endingAudio.currentTime = Math.min(elapsed, endingLength);
+    if (canPlayEndingAudio() && !endingAudio.paused && endingAudio.readyState >= 2 &&
+        Math.abs(endingAudio.currentTime - endingAudioTime()) > .20) {
+      endingAudio.currentTime = Math.min(endingAudioTime(), endingLength);
     }
     PondScene.draw(state, runTime*1000, running ? dt : 0); requestAnimationFrame(frame);
   }
